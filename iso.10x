@@ -1,0 +1,139 @@
+package diopter
+
+import tenecs.int.plus
+import tenecs.test.UnitTest
+
+struct Iso<From, To>(
+  forward: (From) ~> To,
+  backward: (To) ~> From
+)
+
+iso := <From, To>(forward: (From) ~> To, backward: (To) ~> From): Iso<From, To> => {
+  Iso<From, To>(forward, backward)
+}
+
+reverseIso := <From, To>(self: Iso<From, To>): Iso<To, From> => {
+  Iso<To, From>(self.backward, self.forward)
+}
+
+isoModify := <From, To>(self: Iso<From, To>, value: From, fn: (To) ~> To): From => {
+  self.backward(fn(self.forward(value)))
+}
+
+isoAndThenIso := <From, Middle, To>(self: Iso<From, Middle>, next: Iso<Middle, To>): Iso<From, To> => {
+  iso<From, To>((value: From): To => {
+    next.forward(self.forward(value))
+  }, (value: To): From => {
+    self.backward(next.backward(value))
+  })
+}
+
+isoToLens := <From, To>(self: Iso<From, To>): Lens<From, To> => {
+  lens<From, To>(self.forward, (_from: From, value: To): From => {
+    self.backward(value)
+  })
+}
+
+isoToOptional := <From, To>(self: Iso<From, To>): Optional<From, To> => {
+  optionalFromLens(isoToLens(self))
+}
+
+isoToPrism := <From, To>(self: Iso<From, To>): Prism<From, To> => {
+  prism<From, To>((value: From): To | Void => {
+    self.forward(value)
+  }, self.backward)
+}
+
+isoToTraversal := <From, To>(self: Iso<From, To>): Traversal<From, To> => {
+  traversalFromLens(isoToLens(self))
+}
+
+lensAndThenIso := <Whole, From, To>(self: Lens<Whole, From>, next: Iso<From, To>): Lens<Whole, To> => {
+  compose<Whole, From, To>(self, isoToLens(next))
+}
+
+isoAndThenLens := <From, Middle, To>(self: Iso<From, Middle>, next: Lens<Middle, To>): Lens<From, To> => {
+  compose<From, Middle, To>(isoToLens(self), next)
+}
+
+optionalAndThenIso := <Whole, From, To>(self: Optional<Whole, From>, next: Iso<From, To>): Optional<Whole, To> => {
+  self->optionalAndThenLens(isoToLens(next))
+}
+
+prismAndThenIso := <Whole, From, To>(self: Prism<Whole, From>, next: Iso<From, To>): Prism<Whole, To> => {
+  prism<Whole, To>((whole: Whole): To | Void => {
+    when self.preview(whole) {
+      is Void => {
+        null
+      }
+      other from => {
+        next.forward(from)
+      }
+    }
+  }, (value: To): Whole => {
+    self.review(next.backward(value))
+  })
+}
+
+traversalAndThenIso := <Whole, From, To>(self: Traversal<Whole, From>, next: Iso<From, To>): Traversal<Whole, To> => {
+  self->traversalAndThenLens(isoToLens(next))
+}
+
+struct Email(
+  value: String
+)
+
+struct Account(
+  id: Int,
+  email: Email
+)
+
+struct AccountLenses(
+  id: Lens<Account, Int>,
+  email: Lens<Account, Email>
+)
+
+emailIso := (): Iso<Email, String> => {
+  iso<Email, String>((email: Email): String => {
+    email.value
+  }, (value: String): Email => {
+    Email(value)
+  })
+}
+
+accountLenses := (): AccountLenses => {
+  object2<Account, Int, Email, AccountLenses>(Account, AccountLenses, field<Account, Int>("id", (account: Account): Int => {
+    account.id
+  }), field<Account, Email>("email", (account: Account): Email => {
+    account.email
+  }))
+}
+
+_ := UnitTest("iso converts in both directions", (testkit): Void => {
+  email := emailIso()
+  testkit.assert.equal("ada@example.com", email.forward(Email("ada@example.com")))
+  testkit.assert.equal(Email("ada@example.com"), email.backward("ada@example.com"))
+})
+
+_ := UnitTest("reverse iso swaps directions", (testkit): Void => {
+  reversed := emailIso()->reverseIso()
+  testkit.assert.equal(Email("ada@example.com"), reversed.forward("ada@example.com"))
+  testkit.assert.equal("ada@example.com", reversed.backward(Email("ada@example.com")))
+})
+
+_ := UnitTest("iso composes with lens", (testkit): Void => {
+  emailValue := accountLenses().email->lensAndThenIso(emailIso())
+  testkit.assert.equal("ada@example.com", emailValue.get(Account(1, Email("ada@example.com"))))
+  testkit.assert.equal(Account(1, Email("grace@example.com")), emailValue.set(Account(1, Email("ada@example.com")), "grace@example.com"))
+})
+
+_ := UnitTest("iso modify maps through converted value", (testkit): Void => {
+  idText := iso<Int, Int>((value: Int): Int => {
+    value
+  }, (value: Int): Int => {
+    value
+  })
+  testkit.assert.equal(2, idText->isoModify(1, (value: Int): Int => {
+    value->plus(1)
+  }))
+})

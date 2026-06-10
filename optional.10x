@@ -1,0 +1,150 @@
+package diopter
+
+import tenecs.int.plus
+import tenecs.test.UnitTest
+
+struct Optional<Whole, Part>(
+  preview: (Whole) ~> Part | Void,
+  set: (Whole, Part) ~> Whole,
+  modify: (Whole, (Part) ~> Part) ~> Whole
+)
+
+optional := <Whole, Part>(preview: (Whole) ~> Part | Void, set: (Whole, Part) ~> Whole): Optional<Whole, Part> => {
+  Optional<Whole, Part>(preview, (whole: Whole, value: Part): Whole => {
+    when preview(whole) {
+      is Void => {
+        whole
+      }
+      other _part => {
+        set(whole, value)
+      }
+    }
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    when preview(whole) {
+      is Void => {
+        whole
+      }
+      other part => {
+        set(whole, fn(part))
+      }
+    }
+  })
+}
+
+optionalPreview := <Whole, Part>(self: Optional<Whole, Part>, whole: Whole): Part | Void => {
+  self.preview(whole)
+}
+
+optionalSet := <Whole, Part>(self: Optional<Whole, Part>, whole: Whole, value: Part): Whole => {
+  self.set(whole, value)
+}
+
+optionalModify := <Whole, Part>(self: Optional<Whole, Part>, whole: Whole, fn: (Part) ~> Part): Whole => {
+  self.modify(whole, fn)
+}
+
+optionalFromLens := <Whole, Part>(self: Lens<Whole, Part>): Optional<Whole, Part> => {
+  optional<Whole, Part>((whole: Whole): Part | Void => {
+    self.get(whole)
+  }, (whole: Whole, value: Part): Whole => {
+    self.set(whole, value)
+  })
+}
+
+lensAndThenOptional := <Whole, Inner, Part>(self: Lens<Whole, Inner>, next: Optional<Inner, Part>): Optional<Whole, Part> => {
+  optional<Whole, Part>((whole: Whole): Part | Void => {
+    next.preview(self.get(whole))
+  }, (whole: Whole, value: Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.set(inner, value)
+    })
+  })
+}
+
+optionalAndThenLens := <Whole, Inner, Part>(self: Optional<Whole, Inner>, next: Lens<Inner, Part>): Optional<Whole, Part> => {
+  optional<Whole, Part>((whole: Whole): Part | Void => {
+    when self.preview(whole) {
+      is Void => {
+        null
+      }
+      other inner => {
+        next.get(inner)
+      }
+    }
+  }, (whole: Whole, value: Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.set(inner, value)
+    })
+  })
+}
+
+optionalAndThenOptional := <Whole, Inner, Part>(self: Optional<Whole, Inner>, next: Optional<Inner, Part>): Optional<Whole, Part> => {
+  optional<Whole, Part>((whole: Whole): Part | Void => {
+    when self.preview(whole) {
+      is Void => {
+        null
+      }
+      other inner => {
+        next.preview(inner)
+      }
+    }
+  }, (whole: Whole, value: Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.set(inner, value)
+    })
+  })
+}
+
+struct OptionalBox(
+  value: Int | Void,
+  label: String
+)
+
+struct OptionalHolder(
+  box: OptionalBox
+)
+
+optionalBoxValue := (): Optional<OptionalBox, Int> => {
+  optional<OptionalBox, Int>((box: OptionalBox): Int | Void => {
+    box.value
+  }, (box: OptionalBox, value: Int): OptionalBox => {
+    OptionalBox(value, box.label)
+  })
+}
+
+_ := UnitTest("optional previews sets and modifies present focus", (testkit): Void => {
+  box := OptionalBox(1, "present")
+
+  value := optionalBoxValue()
+  testkit.assert.equal<Int | Void>(1, value.preview(box))
+  testkit.assert.equal(OptionalBox(2, "present"), value.set(box, 2))
+  testkit.assert.equal(OptionalBox(2, "present"), value.modify(box, (current: Int): Int => {
+    current->plus(1)
+  }))
+})
+
+_ := UnitTest("optional leaves missing focus unchanged", (testkit): Void => {
+  box := OptionalBox(null, "missing")
+
+  value := optionalBoxValue()
+  testkit.assert.equal<Int | Void>(null, value.preview(box))
+  testkit.assert.equal(box, value.set(box, 2))
+  testkit.assert.equal(box, value.modify(box, (current: Int): Int => {
+    current->plus(1)
+  }))
+})
+
+_ := UnitTest("optional composes after lens", (testkit): Void => {
+  boxLens := lens<OptionalHolder, OptionalBox>((holder: OptionalHolder): OptionalBox => {
+    holder.box
+  }, (_holder: OptionalHolder, box: OptionalBox): OptionalHolder => {
+    OptionalHolder(box)
+  })
+
+  value := boxLens->lensAndThenOptional(optionalBoxValue())
+  testkit.assert.equal<Int | Void>(1, value.preview(OptionalHolder(OptionalBox(1, "present"))))
+  testkit.assert.equal(OptionalHolder(OptionalBox(2, "present")), value.modify(OptionalHolder(OptionalBox(1, "present")), (current: Int): Int => {
+    current->plus(1)
+  }))
+  testkit.assert.equal(OptionalHolder(OptionalBox(null, "missing")), value.set(OptionalHolder(OptionalBox(null, "missing")), 2))
+})

@@ -1,0 +1,252 @@
+package diopter
+
+import tenecs.int.plus
+import tenecs.string.join
+import tenecs.test.UnitTest
+
+struct Lens<Record, Value>(
+  get: (Record) ~> Value,
+  set: (Record, Value) ~> Record,
+  modify: (Record, (Value) ~> Value) ~> Record
+)
+
+struct Field<Record, Value>(
+  name: String,
+  get: (Record) ~> Value
+)
+
+lens := <Record, Value>(get: (Record) ~> Value, set: (Record, Value) ~> Record): Lens<Record, Value> => {
+  Lens<Record, Value>(get, set, (record: Record, fn: (Value) ~> Value): Record => {
+    set(record, fn(get(record)))
+  })
+}
+
+field := <Record, Value>(name: String, get: (Record) ~> Value): Field<Record, Value> => {
+  Field<Record, Value>(name, get)
+}
+
+view := <Record, Value>(self: Lens<Record, Value>, record: Record): Value => {
+  self.get(record)
+}
+
+set := <Record, Value>(self: Lens<Record, Value>, record: Record, value: Value): Record => {
+  self.set(record, value)
+}
+
+modify := <Record, Value>(self: Lens<Record, Value>, record: Record, fn: (Value) ~> Value): Record => {
+  self.modify(record, fn)
+}
+
+identity := <Value>(): Lens<Value, Value> => {
+  lens<Value, Value>((value: Value): Value => {
+    value
+  }, (_old: Value, value: Value): Value => {
+    value
+  })
+}
+
+compose := <Outer, Inner, Value>(outer: Lens<Outer, Inner>, inner: Lens<Inner, Value>): Lens<Outer, Value> => {
+  lens<Outer, Value>((record: Outer): Value => {
+    inner.get(outer.get(record))
+  }, (record: Outer, value: Value): Outer => {
+    outer.modify(record, (innerRecord: Inner): Inner => {
+      inner.set(innerRecord, value)
+    })
+  })
+}
+
+andThen := <Outer, Inner, Value>(self: Lens<Outer, Inner>, next: Lens<Inner, Value>): Lens<Outer, Value> => {
+  compose<Outer, Inner, Value>(self, next)
+}
+
+object1 := <Record, A, Output>(build: (A) ~> Record, buildOutput: (Lens<Record, A>) ~> Output, fieldA: Field<Record, A>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (_record: Record, value: A): Record => {
+    build(value)
+  }))
+}
+
+object2 := <Record, A, B, Output>(build: (A, B) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value)
+  }))
+}
+
+object3 := <Record, A, B, C, Output>(build: (A, B, C) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value)
+  }))
+}
+
+object4 := <Record, A, B, C, D, Output>(build: (A, B, C, D) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>, Lens<Record, D>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>, fieldD: Field<Record, D>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record), fieldD.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record), fieldD.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value, fieldD.get(record))
+  }), lens<Record, D>(fieldD.get, (record: Record, value: D): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), value)
+  }))
+}
+
+object5 := <Record, A, B, C, D, E, Output>(build: (A, B, C, D, E) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>, Lens<Record, D>, Lens<Record, E>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>, fieldD: Field<Record, D>, fieldE: Field<Record, E>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record), fieldD.get(record), fieldE.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value, fieldD.get(record), fieldE.get(record))
+  }), lens<Record, D>(fieldD.get, (record: Record, value: D): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), value, fieldE.get(record))
+  }), lens<Record, E>(fieldE.get, (record: Record, value: E): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), value)
+  }))
+}
+
+object6 := <Record, A, B, C, D, E, F, Output>(build: (A, B, C, D, E, F) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>, Lens<Record, D>, Lens<Record, E>, Lens<Record, F>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>, fieldD: Field<Record, D>, fieldE: Field<Record, E>, fieldF: Field<Record, F>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value, fieldD.get(record), fieldE.get(record), fieldF.get(record))
+  }), lens<Record, D>(fieldD.get, (record: Record, value: D): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), value, fieldE.get(record), fieldF.get(record))
+  }), lens<Record, E>(fieldE.get, (record: Record, value: E): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), value, fieldF.get(record))
+  }), lens<Record, F>(fieldF.get, (record: Record, value: F): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), value)
+  }))
+}
+
+object7 := <Record, A, B, C, D, E, F, G, Output>(build: (A, B, C, D, E, F, G) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>, Lens<Record, D>, Lens<Record, E>, Lens<Record, F>, Lens<Record, G>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>, fieldD: Field<Record, D>, fieldE: Field<Record, E>, fieldF: Field<Record, F>, fieldG: Field<Record, G>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value, fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record))
+  }), lens<Record, D>(fieldD.get, (record: Record, value: D): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), value, fieldE.get(record), fieldF.get(record), fieldG.get(record))
+  }), lens<Record, E>(fieldE.get, (record: Record, value: E): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), value, fieldF.get(record), fieldG.get(record))
+  }), lens<Record, F>(fieldF.get, (record: Record, value: F): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), value, fieldG.get(record))
+  }), lens<Record, G>(fieldG.get, (record: Record, value: G): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), value)
+  }))
+}
+
+object8 := <Record, A, B, C, D, E, F, G, H, Output>(build: (A, B, C, D, E, F, G, H) ~> Record, buildOutput: (Lens<Record, A>, Lens<Record, B>, Lens<Record, C>, Lens<Record, D>, Lens<Record, E>, Lens<Record, F>, Lens<Record, G>, Lens<Record, H>) ~> Output, fieldA: Field<Record, A>, fieldB: Field<Record, B>, fieldC: Field<Record, C>, fieldD: Field<Record, D>, fieldE: Field<Record, E>, fieldF: Field<Record, F>, fieldG: Field<Record, G>, fieldH: Field<Record, H>): Output => {
+  buildOutput(lens<Record, A>(fieldA.get, (record: Record, value: A): Record => {
+    build(value, fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record), fieldH.get(record))
+  }), lens<Record, B>(fieldB.get, (record: Record, value: B): Record => {
+    build(fieldA.get(record), value, fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record), fieldH.get(record))
+  }), lens<Record, C>(fieldC.get, (record: Record, value: C): Record => {
+    build(fieldA.get(record), fieldB.get(record), value, fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record), fieldH.get(record))
+  }), lens<Record, D>(fieldD.get, (record: Record, value: D): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), value, fieldE.get(record), fieldF.get(record), fieldG.get(record), fieldH.get(record))
+  }), lens<Record, E>(fieldE.get, (record: Record, value: E): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), value, fieldF.get(record), fieldG.get(record), fieldH.get(record))
+  }), lens<Record, F>(fieldF.get, (record: Record, value: F): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), value, fieldG.get(record), fieldH.get(record))
+  }), lens<Record, G>(fieldG.get, (record: Record, value: G): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), value, fieldH.get(record))
+  }), lens<Record, H>(fieldH.get, (record: Record, value: H): Record => {
+    build(fieldA.get(record), fieldB.get(record), fieldC.get(record), fieldD.get(record), fieldE.get(record), fieldF.get(record), fieldG.get(record), value)
+  }))
+}
+
+struct Profile(
+  name: String,
+  age: Int
+)
+
+struct User(
+  id: Int,
+  profile: Profile
+)
+
+struct ProfileLenses(
+  name: Lens<Profile, String>,
+  age: Lens<Profile, Int>
+)
+
+struct UserLenses(
+  id: Lens<User, Int>,
+  profile: Lens<User, Profile>
+)
+
+profileLenses := (): ProfileLenses => {
+  object2<Profile, String, Int, ProfileLenses>(Profile, ProfileLenses, field<Profile, String>("name", (profile: Profile): String => {
+    profile.name
+  }), field<Profile, Int>("age", (profile: Profile): Int => {
+    profile.age
+  }))
+}
+
+userLenses := (): UserLenses => {
+  object2<User, Int, Profile, UserLenses>(User, UserLenses, field<User, Int>("id", (user: User): Int => {
+    user.id
+  }), field<User, Profile>("profile", (user: User): Profile => {
+    user.profile
+  }))
+}
+
+_ := UnitTest("lens provides get set modify", (testkit): Void => {
+  profile := Profile("Ada", 36)
+
+  nameLens := lens<Profile, String>((value: Profile): String => {
+    value.name
+  }, (value: Profile, name: String): Profile => {
+    Profile(name, value.age)
+  })
+  testkit.assert.equal("Ada", nameLens.get(profile))
+  testkit.assert.equal(Profile("Grace", 36), nameLens.set(profile, "Grace"))
+  testkit.assert.equal(Profile("Ada!", 36), nameLens.modify(profile, (name: String): String => {
+    name->join("!")
+  }))
+})
+
+_ := UnitTest("top-level helpers delegate to lens fields", (testkit): Void => {
+  profile := Profile("Ada", 36)
+
+  lenses := profileLenses()
+  testkit.assert.equal(36, lenses.age->view(profile))
+  testkit.assert.equal(Profile("Ada", 37), lenses.age->set(profile, 37))
+  testkit.assert.equal(Profile("Ada", 37), lenses.age->modify(profile, (age: Int): Int => {
+    age->plus(1)
+  }))
+})
+
+_ := UnitTest("object builders derive setters from constructor and getters", (testkit): Void => {
+  profile := Profile("Ada", 36)
+
+  lenses := profileLenses()
+  testkit.assert.equal(Profile("Ada", 41), lenses.age.set(profile, 41))
+  testkit.assert.equal(Profile("Grace", 36), lenses.name.set(profile, "Grace"))
+})
+
+_ := UnitTest("compose focuses through nested records", (testkit): Void => {
+  user := User(1, Profile("Ada", 36))
+
+  userProfileAge := userLenses().profile->andThen(profileLenses().age)
+  testkit.assert.equal(36, userProfileAge.get(user))
+  testkit.assert.equal(User(1, Profile("Ada", 37)), userProfileAge.modify(user, (age: Int): Int => {
+    age->plus(1)
+  }))
+})
+
+_ := UnitTest("identity focuses the whole value", (testkit): Void => {
+  whole := identity<Profile>()
+
+  profile := Profile("Ada", 36)
+  testkit.assert.equal(profile, whole.get(profile))
+  testkit.assert.equal(Profile("Grace", 40), whole.set(profile, Profile("Grace", 40)))
+})

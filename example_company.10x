@@ -1,0 +1,244 @@
+package diopter_example
+
+import diopter.Iso
+import diopter.Lens
+import diopter.Prism
+import diopter.Traversal
+import diopter.each
+import diopter.field
+import diopter.iso
+import diopter.lensAndThenTraversal
+import diopter.object2
+import diopter.prism
+import diopter.traversalAndThenIso
+import diopter.traversalAndThenLens
+import diopter.traversalAndThenPrism
+import diopter.traversalAndThenTraversal
+import tenecs.list.flatMap as listFlatMap
+import tenecs.list.map as listMap
+import tenecs.string.join
+import tenecs.test.UnitTest
+
+// A tiny domain model for the example:
+// a Company has People, each Person has Contacts, and only some Contacts are email addresses.
+struct Email(
+  value: String
+)
+
+struct EmailContact(
+  email: Email
+)
+
+struct PhoneContact(
+  number: String
+)
+
+typealias Contact = EmailContact | PhoneContact
+
+struct Person(
+  name: String,
+  contacts: List<Contact>
+)
+
+struct Company(
+  name: String,
+  people: List<Person>
+)
+
+// Lenses are easiest to use when each record has a small bundle of field lenses.
+// These bundles are ordinary structs too.
+struct PersonLenses(
+  name: Lens<Person, String>,
+  contacts: Lens<Person, List<Contact>>
+)
+
+struct CompanyLenses(
+  name: Lens<Company, String>,
+  people: Lens<Company, List<Person>>
+)
+
+// object2 derives both Person lenses from the Person constructor and two getters.
+personLenses: PersonLenses = object2<Person, String, List<Contact>, PersonLenses>(
+  Person,
+  PersonLenses,
+  field<Person, String>("name", (person: Person): String => {
+    person.name
+  }),
+  field<Person, List<Contact>>("contacts", (person: Person): List<Contact> => {
+    person.contacts
+  })
+)
+
+companyLenses: CompanyLenses = object2<Company, String, List<Person>, CompanyLenses>(
+  Company,
+  CompanyLenses,
+  field<Company, String>("name", (company: Company): String => {
+    company.name
+  }),
+  field<Company, List<Person>>("people", (company: Company): List<Person> => {
+    company.people
+  })
+)
+
+// A Prism focuses one case of a union.
+// Here it finds EmailContact values inside the wider Contact union.
+emailContact: Prism<Contact, Email> = prism<Contact, Email>(
+  (contact: Contact): Email | Void => {
+    when contact {
+      is emailContact: EmailContact => {
+        emailContact.email
+      }
+      other _contact => {
+        null
+      }
+    }
+  },
+  (email: Email): Contact => {
+    EmailContact(email)
+  }
+)
+
+// An Iso converts losslessly between two representations.
+// Email is just a wrapper around String, so this unwraps and re-wraps it.
+emailString: Iso<Email, String> = iso<Email, String>(
+  (email: Email): String => {
+    email.value
+  },
+  (value: String): Email => {
+    Email(value)
+  }
+)
+
+exampleCompany: Company = Company(
+  "Analytical Engines",
+  [
+    Person(
+      "Ada",
+      <Contact>[
+        EmailContact(Email("ada@example.test")),
+        PhoneContact("+41 555 0100")
+      ]
+    ),
+    Person(
+      "Grace",
+      <Contact>[
+        EmailContact(Email("grace@example.test"))
+      ]
+    )
+  ]
+)
+
+_ := UnitTest("manual update every nested email", (testkit): Void => {
+  company := exampleCompany
+
+  // Read every nested email by walking each level manually.
+  emailValues := company.people->listFlatMap((person: Person): List<String> => {
+    person.contacts->listFlatMap((contact: Contact): List<String> => {
+      when contact {
+        is emailContact: EmailContact => {
+          [emailContact.email.value]
+        }
+        other => {
+          <String>[]
+        }
+      }
+    })
+  })
+
+  testkit.assert.equal(["ada@example.test", "grace@example.test"], emailValues)
+
+  // Update every nested email by rebuilding each level manually.
+  updated := Company(
+    company.name,
+    company.people->listMap((person: Person): Person => {
+      Person(
+        person.name,
+        person.contacts->listMap((contact: Contact): Contact => {
+          when contact {
+            is emailContact: EmailContact => {
+              EmailContact(Email(emailContact.email.value->join(".verified")))
+            }
+            other unchanged => {
+              unchanged
+            }
+          }
+        })
+      )
+    })
+  )
+
+  testkit.assert.equal(
+    Company(
+      "Analytical Engines",
+      [
+        Person(
+          "Ada",
+          <Contact>[
+            EmailContact(Email("ada@example.test.verified")),
+            PhoneContact("+41 555 0100")
+          ]
+        ),
+        Person(
+          "Grace",
+          <Contact>[
+            EmailContact(Email("grace@example.test.verified"))
+          ]
+        )
+      ]
+    ),
+    updated
+  )
+})
+
+_ := UnitTest("showcase updates every nested email", (testkit): Void => {
+  company := exampleCompany
+
+  // Lens: Company -> List<Person>
+  companyPeopleLens := companyLenses.people
+
+  // Traversal: Company -> every Person
+  peopleInCompany := companyPeopleLens->lensAndThenTraversal(each<Person>())
+
+  // Traversal: Company -> every List<Contact>
+  contactListsInCompany := peopleInCompany->traversalAndThenLens(personLenses.contacts)
+
+  // Traversal: Company -> every Contact
+  contactsInCompany := contactListsInCompany->traversalAndThenTraversal(each<Contact>())
+
+  // Traversal: Company -> every Email inside matching EmailContact cases
+  emailsInCompany := contactsInCompany->traversalAndThenPrism(emailContact)
+
+  // Traversal: Company -> every email String inside those Email wrappers
+  emails := emailsInCompany->traversalAndThenIso(emailString)
+
+  // Read every focused value.
+  testkit.assert.equal(["ada@example.test", "grace@example.test"], emails.toList(company))
+
+  // Modify every focused value.
+  // The phone contact is ignored because the emailContact prism does not match it.
+  updated := emails.modify(company, (email: String): String => {
+    email->join(".verified")
+  })
+
+  testkit.assert.equal(
+    Company(
+      "Analytical Engines",
+      [
+        Person(
+          "Ada",
+          <Contact>[
+            EmailContact(Email("ada@example.test.verified")),
+            PhoneContact("+41 555 0100")
+          ]
+        ),
+        Person(
+          "Grace",
+          <Contact>[
+            EmailContact(Email("grace@example.test.verified"))
+          ]
+        )
+      ]
+    ),
+    updated
+  )
+})

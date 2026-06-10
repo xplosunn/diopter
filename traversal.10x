@@ -1,0 +1,181 @@
+package diopter
+
+import tenecs.boolean.not
+import tenecs.int.plus
+import tenecs.list.flatMap as listFlatMap
+import tenecs.list.map as listMap
+import tenecs.test.UnitTest
+
+struct Traversal<Whole, Part>(
+  toList: (Whole) ~> List<Part>,
+  modify: (Whole, (Part) ~> Part) ~> Whole
+)
+
+traversal := <Whole, Part>(toList: (Whole) ~> List<Part>, modify: (Whole, (Part) ~> Part) ~> Whole): Traversal<Whole, Part> => {
+  Traversal<Whole, Part>(toList, modify)
+}
+
+traversalToList := <Whole, Part>(self: Traversal<Whole, Part>, whole: Whole): List<Part> => {
+  self.toList(whole)
+}
+
+traversalModify := <Whole, Part>(self: Traversal<Whole, Part>, whole: Whole, fn: (Part) ~> Part): Whole => {
+  self.modify(whole, fn)
+}
+
+traversalSet := <Whole, Part>(self: Traversal<Whole, Part>, whole: Whole, value: Part): Whole => {
+  self.modify(whole, (_part: Part): Part => {
+    value
+  })
+}
+
+traversalFromLens := <Whole, Part>(self: Lens<Whole, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    [self.get(whole)]
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, fn)
+  })
+}
+
+traversalFromOptional := <Whole, Part>(self: Optional<Whole, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    when self.preview(whole) {
+      is Void => {
+        <Part>[]
+      }
+      other part => {
+        [part]
+      }
+    }
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, fn)
+  })
+}
+
+each := <Part>(): Traversal<List<Part>, Part> => {
+  traversal<List<Part>, Part>((values: List<Part>): List<Part> => {
+    values
+  }, (values: List<Part>, fn: (Part) ~> Part): List<Part> => {
+    values->listMap(fn)
+  })
+}
+
+lensAndThenTraversal := <Whole, Inner, Part>(self: Lens<Whole, Inner>, next: Traversal<Inner, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    next.toList(self.get(whole))
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.modify(inner, fn)
+    })
+  })
+}
+
+optionalAndThenTraversal := <Whole, Inner, Part>(self: Optional<Whole, Inner>, next: Traversal<Inner, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    when self.preview(whole) {
+      is Void => {
+        <Part>[]
+      }
+      other inner => {
+        next.toList(inner)
+      }
+    }
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.modify(inner, fn)
+    })
+  })
+}
+
+prismAndThenTraversal := <Whole, Inner, Part>(self: Prism<Whole, Inner>, next: Traversal<Inner, Part>): Traversal<Whole, Part> => {
+  prismToOptional(self)->optionalAndThenTraversal(next)
+}
+
+traversalAndThenLens := <Whole, Inner, Part>(self: Traversal<Whole, Inner>, next: Lens<Inner, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    self.toList(whole)->listMap((inner: Inner): Part => {
+      next.get(inner)
+    })
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.modify(inner, fn)
+    })
+  })
+}
+
+traversalAndThenOptional := <Whole, Inner, Part>(self: Traversal<Whole, Inner>, next: Optional<Inner, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    self.toList(whole)->listFlatMap((inner: Inner): List<Part> => {
+      when next.preview(inner) {
+        is Void => {
+          <Part>[]
+        }
+        other part => {
+          [part]
+        }
+      }
+    })
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.modify(inner, fn)
+    })
+  })
+}
+
+traversalAndThenPrism := <Whole, Inner, Part>(self: Traversal<Whole, Inner>, next: Prism<Inner, Part>): Traversal<Whole, Part> => {
+  self->traversalAndThenOptional(prismToOptional(next))
+}
+
+traversalAndThenTraversal := <Whole, Inner, Part>(self: Traversal<Whole, Inner>, next: Traversal<Inner, Part>): Traversal<Whole, Part> => {
+  traversal<Whole, Part>((whole: Whole): List<Part> => {
+    self.toList(whole)->listFlatMap((inner: Inner): List<Part> => {
+      next.toList(inner)
+    })
+  }, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    self.modify(whole, (inner: Inner): Inner => {
+      next.modify(inner, fn)
+    })
+  })
+}
+
+struct TraversalTodo(
+  title: String,
+  done: Boolean
+)
+
+struct TraversalTodoLenses(
+  title: Lens<TraversalTodo, String>,
+  done: Lens<TraversalTodo, Boolean>
+)
+
+traversalTodoLenses := (): TraversalTodoLenses => {
+  object2<TraversalTodo, String, Boolean, TraversalTodoLenses>(TraversalTodo, TraversalTodoLenses, field<TraversalTodo, String>("title", (todo: TraversalTodo): String => {
+    todo.title
+  }), field<TraversalTodo, Boolean>("done", (todo: TraversalTodo): Boolean => {
+    todo.done
+  }))
+}
+
+_ := UnitTest("each traverses every list element", (testkit): Void => {
+  numbers := each<Int>()
+  testkit.assert.equal([1, 2, 3], numbers.toList([1, 2, 3]))
+  testkit.assert.equal([2, 3, 4], numbers.modify([1, 2, 3], (value: Int): Int => {
+    value->plus(1)
+  }))
+})
+
+_ := UnitTest("traversal composes with lens", (testkit): Void => {
+  todos := [TraversalTodo("a", false), TraversalTodo("b", true)]
+
+  doneTraversal := each<TraversalTodo>()->traversalAndThenLens(traversalTodoLenses().done)
+  testkit.assert.equal([false, true], doneTraversal.toList(todos))
+  testkit.assert.equal([TraversalTodo("a", true), TraversalTodo("b", false)], doneTraversal.modify(todos, (done: Boolean): Boolean => {
+    done->not()
+  }))
+})
+
+_ := UnitTest("traversal from optional has zero or one focus", (testkit): Void => {
+  value := optionalBoxValue()->traversalFromOptional()
+  testkit.assert.equal([1], value.toList(OptionalBox(1, "present")))
+  testkit.assert.equal(<Int>[], value.toList(OptionalBox(null, "missing")))
+})

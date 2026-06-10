@@ -1,0 +1,116 @@
+package diopter
+
+import tenecs.int.plus
+import tenecs.test.UnitTest
+
+struct Prism<Whole, Part>(
+  preview: (Whole) ~> Part | Void,
+  review: (Part) ~> Whole,
+  modify: (Whole, (Part) ~> Part) ~> Whole
+)
+
+prism := <Whole, Part>(preview: (Whole) ~> Part | Void, review: (Part) ~> Whole): Prism<Whole, Part> => {
+  Prism<Whole, Part>(preview, review, (whole: Whole, fn: (Part) ~> Part): Whole => {
+    when preview(whole) {
+      is Void => {
+        whole
+      }
+      other part => {
+        review(fn(part))
+      }
+    }
+  })
+}
+
+prismPreview := <Whole, Part>(self: Prism<Whole, Part>, whole: Whole): Part | Void => {
+  self.preview(whole)
+}
+
+review := <Whole, Part>(self: Prism<Whole, Part>, part: Part): Whole => {
+  self.review(part)
+}
+
+prismModify := <Whole, Part>(self: Prism<Whole, Part>, whole: Whole, fn: (Part) ~> Part): Whole => {
+  self.modify(whole, fn)
+}
+
+prismToOptional := <Whole, Part>(self: Prism<Whole, Part>): Optional<Whole, Part> => {
+  optional<Whole, Part>(self.preview, (_whole: Whole, part: Part): Whole => {
+    self.review(part)
+  })
+}
+
+prismAndThenPrism := <Whole, Inner, Part>(self: Prism<Whole, Inner>, next: Prism<Inner, Part>): Prism<Whole, Part> => {
+  prism<Whole, Part>((whole: Whole): Part | Void => {
+    when self.preview(whole) {
+      is Void => {
+        null
+      }
+      other inner => {
+        next.preview(inner)
+      }
+    }
+  }, (part: Part): Whole => {
+    self.review(next.review(part))
+  })
+}
+
+prismAndThenLens := <Whole, Inner, Part>(self: Prism<Whole, Inner>, next: Lens<Inner, Part>): Optional<Whole, Part> => {
+  prismToOptional(self)->optionalAndThenLens(next)
+}
+
+lensAndThenPrism := <Whole, Inner, Part>(self: Lens<Whole, Inner>, next: Prism<Inner, Part>): Optional<Whole, Part> => {
+  self->lensAndThenOptional(prismToOptional(next))
+}
+
+optionalAndThenPrism := <Whole, Inner, Part>(self: Optional<Whole, Inner>, next: Prism<Inner, Part>): Optional<Whole, Part> => {
+  self->optionalAndThenOptional(prismToOptional(next))
+}
+
+struct PrismChanged(
+  value: Int
+)
+
+struct PrismSaved(
+)
+
+typealias PrismEvent = PrismChanged | PrismSaved
+
+changedPrism := (): Prism<PrismEvent, Int> => {
+  prism<PrismEvent, Int>((event: PrismEvent): Int | Void => {
+    when event {
+      is changed: PrismChanged => {
+        changed.value
+      }
+      other _event => {
+        null
+      }
+    }
+  }, (value: Int): PrismEvent => {
+    PrismChanged(value)
+  })
+}
+
+_ := UnitTest("prism previews reviews and modifies matching case", (testkit): Void => {
+  changed := changedPrism()
+  testkit.assert.equal<Int | Void>(1, changed.preview(PrismChanged(1)))
+  testkit.assert.equal<PrismEvent>(PrismChanged(2), changed.review(2))
+  testkit.assert.equal<PrismEvent>(PrismChanged(2), changed.modify(PrismChanged(1), (value: Int): Int => {
+    value->plus(1)
+  }))
+})
+
+_ := UnitTest("prism leaves nonmatching case unchanged", (testkit): Void => {
+  changed := changedPrism()
+  testkit.assert.equal<Int | Void>(null, changed.preview(PrismSaved()))
+  testkit.assert.equal<PrismEvent>(PrismSaved(), changed.modify(PrismSaved(), (value: Int): Int => {
+    value->plus(1)
+  }))
+})
+
+_ := UnitTest("prism converts to optional", (testkit): Void => {
+  changed := changedPrism()->prismToOptional()
+  testkit.assert.equal<Int | Void>(1, changed.preview(PrismChanged(1)))
+  testkit.assert.equal<PrismEvent>(PrismChanged(2), changed.set(PrismChanged(1), 2))
+  testkit.assert.equal<PrismEvent>(PrismSaved(), changed.set(PrismSaved(), 2))
+})
